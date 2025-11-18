@@ -18,6 +18,55 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - pledge-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: pledge-tracking-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - pledge-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pledge-tracking-app
+    restart: unless-stopped
+    ports:
+      - '3000:3000'
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/pledge_tracking?schema=public
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - pledge-network
+    command: >
+      sh -c "
+        npx prisma migrate deploy &&
+        npm start
+      "
 
 volumes:
   postgres_data:
+  redis_data:
+
+networks:
+  pledge-network:
+    driver: bridge

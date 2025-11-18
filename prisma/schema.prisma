@@ -10,6 +10,10 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ============================================================================
+// CORE MODELS
+// ============================================================================
+
 model Pledge {
   id                  String         @id @default(cuid())
   memberId            String
@@ -19,14 +23,26 @@ model Pledge {
   startAt             DateTime       @default(now())
   dueAt               DateTime?
   status              PledgeStatus   @default(active)
+  visibility          Visibility     @default(community)
+  templateId          String?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
+  // Relations
+  template            PledgeTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
   checkins            PledgeCheckin[]
+  comments            PledgeComment[]
+  tags                PledgeTagRelation[]
+  milestones          PledgeMilestone[]
+  reminders           PledgeReminder[]
+  history             PledgeHistory[]
+  watchers            PledgeWatcher[]
 
   @@index([memberId])
   @@index([communityId])
   @@index([status])
+  @@index([templateId])
+  @@index([createdAt])
 }
 
 model PledgeCheckin {
@@ -35,23 +51,267 @@ model PledgeCheckin {
   ts              DateTime        @default(now())
   status          CheckinStatus
   notesMarkdown   String          @db.Text
+  metadata        Json?
   createdAt       DateTime        @default(now())
 
   pledge          Pledge          @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
 
   @@index([pledgeId])
   @@index([ts])
+  @@index([status])
 }
+
+// ============================================================================
+// TEMPLATE SYSTEM
+// ============================================================================
+
+model PledgeTemplate {
+  id                  String              @id @default(cuid())
+  title               String
+  descriptionMarkdown String              @db.Text
+  category            TemplateCategory
+  suggestedDuration   Int?                // days
+  variables           Json                // Array of variable definitions
+  tags                String[]
+  isPublic            Boolean             @default(true)
+  creatorId           String
+  usageCount          Int                 @default(0)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relations
+  pledges             Pledge[]
+
+  @@index([category])
+  @@index([creatorId])
+  @@index([isPublic])
+}
+
+// ============================================================================
+// COMMENT & DISCUSSION SYSTEM
+// ============================================================================
+
+model PledgeComment {
+  id              String          @id @default(cuid())
+  pledgeId        String
+  authorId        String
+  content         String          @db.Text
+  parentId        String?         // For threaded comments
+  mentions        String[]        // Array of mentioned member IDs
+  isEdited        Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  pledge          Pledge          @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
+  parent          PledgeComment?  @relation("CommentThread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies         PledgeComment[] @relation("CommentThread")
+
+  @@index([pledgeId])
+  @@index([authorId])
+  @@index([parentId])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// TAGGING SYSTEM
+// ============================================================================
+
+model PledgeTag {
+  id          String              @id @default(cuid())
+  name        String              @unique
+  slug        String              @unique
+  color       String?
+  description String?
+  communityId String?
+  createdAt   DateTime            @default(now())
+
+  // Relations
+  pledges     PledgeTagRelation[]
+
+  @@index([communityId])
+  @@index([slug])
+}
+
+model PledgeTagRelation {
+  pledgeId    String
+  tagId       String
+  createdAt   DateTime    @default(now())
+
+  // Relations
+  pledge      Pledge      @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
+  tag         PledgeTag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([pledgeId, tagId])
+  @@index([pledgeId])
+  @@index([tagId])
+}
+
+// ============================================================================
+// MEMBER PROFILES
+// ============================================================================
+
+model MemberProfile {
+  id                  String              @id @default(cuid())
+  memberId            String              @unique
+  displayName         String?
+  bio                 String?             @db.Text
+  avatarUrl           String?
+  timezone            String?
+  preferences         Json?               // Notification preferences, etc.
+  stats               Json?               // Cached statistics
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@index([memberId])
+}
+
+// ============================================================================
+// COMMUNITY SETTINGS
+// ============================================================================
+
+model CommunitySettings {
+  id                  String              @id @default(cuid())
+  communityId         String              @unique
+  name                String
+  config              Json                // Community configuration
+  features            Json                // Feature flags
+  branding            Json?               // Colors, logos, etc.
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@index([communityId])
+}
+
+// ============================================================================
+// AUDIT & HISTORY
+// ============================================================================
+
+model PledgeHistory {
+  id              String          @id @default(cuid())
+  pledgeId        String
+  action          HistoryAction
+  actorId         String
+  changes         Json            // What changed
+  metadata        Json?
+  createdAt       DateTime        @default(now())
+
+  // Relations
+  pledge          Pledge          @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
+
+  @@index([pledgeId])
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// REMINDERS & MILESTONES
+// ============================================================================
+
+model PledgeReminder {
+  id              String              @id @default(cuid())
+  pledgeId        String
+  frequency       ReminderFrequency
+  nextReminderAt  DateTime
+  isActive        Boolean             @default(true)
+  config          Json?               // Additional config
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  // Relations
+  pledge          Pledge              @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
+
+  @@index([pledgeId])
+  @@index([nextReminderAt])
+  @@index([isActive])
+}
+
+model PledgeMilestone {
+  id              String          @id @default(cuid())
+  pledgeId        String
+  title           String
+  description     String?         @db.Text
+  dueAt           DateTime?
+  completedAt     DateTime?
+  order           Int             @default(0)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  pledge          Pledge          @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
+
+  @@index([pledgeId])
+  @@index([dueAt])
+}
+
+// ============================================================================
+// SOCIAL FEATURES
+// ============================================================================
+
+model PledgeWatcher {
+  pledgeId    String
+  memberId    String
+  createdAt   DateTime    @default(now())
+
+  // Relations
+  pledge      Pledge      @relation(fields: [pledgeId], references: [id], onDelete: Cascade)
+
+  @@id([pledgeId, memberId])
+  @@index([pledgeId])
+  @@index([memberId])
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
 
 enum PledgeStatus {
   active
   completed
   broken
   expired
+  paused
 }
 
 enum CheckinStatus {
   on_track
   struggling
   celebrate
+}
+
+enum Visibility {
+  private
+  community
+  public
+}
+
+enum TemplateCategory {
+  health
+  learning
+  productivity
+  social
+  creative
+  financial
+  spiritual
+  other
+}
+
+enum HistoryAction {
+  created
+  updated
+  status_changed
+  comment_added
+  tag_added
+  tag_removed
+  watcher_added
+  watcher_removed
+  milestone_added
+  milestone_completed
+}
+
+enum ReminderFrequency {
+  daily
+  weekly
+  biweekly
+  monthly
 }
